@@ -1,0 +1,31 @@
+name: One-off Windows Korean IME comparison
+on:
+  push:
+    branches: [qa/windows-ime-v1.1-ee806887]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    if: github.repository == 'junhoyeo/openpickle'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          sparse-checkout: qa/windows-ime
+      - name: Prepare the two immutable packages
+        shell: pwsh
+        env:
+          ARTIFACT_READ_TOKEN: ${{ github.token }}
+        run: ./qa/windows-ime/packages.ps1
+      - name: Choose Microsoft Korean IME on the disposable desktop
+        shell: powershell
+        run: ./qa/windows-ime/korean.ps1
+      - name: Replay physical keys against the offline sign-in field
+        shell: pwsh
+        env:
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: utf-8
+        run: python qa/windows-ime/replay.py
