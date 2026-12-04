@@ -53,6 +53,10 @@ bind(u, 'OpenClipboard', w.BOOL, w.HWND)
 bind(u, 'CloseClipboard', w.BOOL)
 bind(u, 'GetClipboardData', w.HANDLE, w.UINT)
 bind(u, 'SendInput', w.UINT, w.UINT, c.POINTER(Input), c.c_int)
+bind(u, 'SendMessageTimeoutW', c.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w.LPARAM,
+     w.UINT, w.UINT, c.POINTER(c.c_size_t))
+imm = c.WinDLL('imm32', use_last_error=True)
+bind(imm, 'ImmGetDefaultIMEWnd', w.HWND, w.HWND)
 bind(k, 'GlobalLock', c.c_void_p, w.HANDLE)
 bind(k, 'GlobalUnlock', w.BOOL, w.HANDLE)
 
@@ -90,12 +94,12 @@ def focus(proc):
     raise ValueError('cannot foreground the Pickle window')
 
 
-# IBM PC set-1 make codes. No KEYEVENTF_UNICODE, paste or IME messages.
+# IBM PC set-1 make codes. No KEYEVENTF_UNICODE, paste or synthetic IME composition.
 SC = {'d': 0x20, 'k': 0x25, 's': 0x1f, 'a': 0x1e, 'c': 0x2e, 'ctrl': 0x1d,
       '7': 0x08, 'backspace': 0x0e}
 
 
-def replay(app):
+def replay(app, *, warmup=False):
     proc = subprocess.Popen([str(app)], cwd=app.parent)
     try:
         hwnd = focus(proc)
@@ -171,13 +175,41 @@ def replay(app):
         # A fresh read also proves clipboard output, foreground and field focus before trials.
         if sample('') != '':
             raise ValueError('initial digit control failed')
-        first = sample('d')
-        if first == 'd':
-            tap('hangul')
-            time.sleep(.25)
+        # Configure mode through the target thread's *default IME window*. This
+        # does not synthesize preedit/results or send any text to the app.
+        ensure_focus()
+        ime = imm.ImmGetDefaultIMEWnd(hwnd)
+        if ime:
+            def mode_command(command, value=0):
+                result = c.c_size_t()
+                if not u.SendMessageTimeoutW(ime, 0x0283, command, value, 2, 1000, c.byref(result)):
+                    return None
+                return result.value
+
+            before = (mode_command(5), mode_command(1))  # IMC_GETOPENSTATUS / GETCONVERSIONMODE
+            mode_command(6, 1)  # IMC_SETOPENSTATUS
+            old_mode = mode_command(1)
+            if old_mode is not None and old_mode <= 0xffff:
+                mode_command(2, old_mode | 1)  # IMC_SETCONVERSIONMODE, IME_CMODE_NATIVE
+            after = (mode_command(5), mode_command(1))
+            print(f'{app.parent.name} IME (open, conversion): {before} -> {after}', flush=True)
+        else:
+            print(f'{app.parent.name}: no default IME window; verifying by input', flush=True)
+        for attempt in range(3):
             first = sample('d')
-        if first != 'ㅇ':
-            raise ValueError(f'physical d did not compose single ieung: {ascii(first)}')
+            print(f'{app.parent.name} mode check {attempt + 1}: d -> {ascii(first)}', flush=True)
+            if first == 'ㅇ':
+                break
+            if first != 'd' or attempt == 2:
+                # Observe the requested keys even if there is no usable Hangul control.
+                # These readings cannot establish either a regression or a passing sample.
+                for keys in ('dk', 'dksk'):
+                    print(f'{app.parent.name} UNSCORED {keys} -> {ascii(sample(keys))}', flush=True)
+                raise ValueError(f'physical d did not compose single ieung: {ascii(first)}')
+            tap('hangul')
+            time.sleep(.6)
+        if warmup:
+            return []
         results = []
         for trial in range(1, 4):
             row = {keys: sample(keys) for keys in ('dk', 'dksk')}
@@ -194,6 +226,12 @@ def replay(app):
 
 def main():
     root = Path(os.environ['RUNNER_TEMP']) / 'ime-comparison'
+    # The first process after installing a TIP can miss the mode change. The
+    # reference Korean job discards a first replay. Never use warmup as data.
+    try:
+        replay(root / 'candidate' / 'OpenPickle.exe', warmup=True)
+    except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+        print(f'Discarded warmup (not a measured trial): {exc}', flush=True)
     samples = {}
     for label in ('release', 'candidate'):
         try:
