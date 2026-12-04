@@ -1,4 +1,4 @@
-name: One-off Windows Korean IME comparison
+name: Native Korean IME check on the tagged Windows package
 on:
   push:
     branches: [qa/windows-ime-v1.1-ee806887]
@@ -15,7 +15,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: qa/windows-ime
-      - name: Prepare the two immutable packages
+      - name: Verify and unpack the tagged Windows artifact
         shell: pwsh
         env:
           ARTIFACT_READ_TOKEN: ${{ github.token }}

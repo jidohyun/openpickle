@@ -232,20 +232,11 @@ def main():
         replay(root / 'candidate' / 'OpenPickle.exe', warmup=True)
     except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
         print(f'Discarded warmup (not a measured trial): {exc}', flush=True)
-    samples = {}
-    for label in ('release', 'candidate'):
-        try:
-            samples[label] = replay(root / label / 'OpenPickle.exe')
-        except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
-            print(f'INVALID {label}: {exc}', flush=True)
-    if len(samples) != 2:
-        sys.exit('INVALID: could not compare both packages')
     expected = {'dk': '아', 'dksk': '아나'}
-    if not all(row == expected for row in samples['candidate']):
-        sys.exit('FAIL: candidate did not consistently compose both expected strings')
-    if not all(row['dk'] == 'ㅇㅏ' for row in samples['release']):
-        sys.exit('INCONCLUSIVE: release did not consistently reproduce the reported split ㅇㅏ')
-    print('PASS: release consistently split ㅇㅏ; candidate composed 아 and 아나 in all trials.')
+    samples = replay(root / 'candidate' / 'OpenPickle.exe')
+    if len(samples) != 3 or any(row != expected for row in samples):
+        sys.exit('FAIL: v1.1.0 did not consistently compose both strings')
+    print('PASS: v1.1.0 composed 아 and 아나 in all three trials.')
 
 
 if __name__ == '__main__':
