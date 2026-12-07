@@ -1496,7 +1496,7 @@ impl PickleClient {
                             && let Some(snapshot) = guard.reload().map_err(Error::Rotate)?
                         {
                             if !snapshot.refresh_token.trim().is_empty() {
-                                state.refresh_token = snapshot.refresh_token;
+                                state.refresh_token = snapshot.refresh_token.trim().to_owned();
                             }
                             if let Some(jwt) = snapshot.access_token
                                 && let Ok(claims) = decode_access_token(&jwt)

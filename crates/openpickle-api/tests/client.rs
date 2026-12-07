@@ -1401,3 +1401,112 @@ async fn passkey_options_answered_with_a_refusal_are_not_retried() {
     // One request: a refusal is a refusal, never something to retry.
     assert_eq!(server.take().len(), 1);
 }
+
+struct FakeExternalStore {
+    snapshot: Mutex<openpickle_api::SessionSnapshot>,
+}
+
+struct FakeExternalGuard {
+    store: Arc<FakeExternalStore>,
+}
+
+impl openpickle_api::SessionLockGuard for FakeExternalGuard {
+    fn reload(&self) -> std::io::Result<Option<openpickle_api::SessionSnapshot>> {
+        Ok(Some(self.store.snapshot.lock().unwrap().clone()))
+    }
+
+    fn save_rotation(&self, refresh: &openpickle_api::LoginSessionRefresh) -> std::io::Result<()> {
+        let mut snap = self.store.snapshot.lock().unwrap();
+        snap.refresh_token = refresh.login_session_token.clone();
+        snap.access_token = Some(refresh.login_session_jwt.clone());
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn external_locker_adopts_peer_rotated_jwt_without_calling_refresh() {
+    let peer_jwt = jwt(3600);
+    let expected_auth = format!("Bearer {peer_jwt}");
+    let server = MockServer::start(move |request| match request.path.as_str() {
+        "/api/sync" => {
+            if request.header("authorization") == Some(expected_auth.as_str()) {
+                Reply::json(200, SYNC)
+            } else {
+                Reply::json(401, r#"{"detail":"token_expired"}"#)
+            }
+        }
+        "/api/login-sessions/refresh" => Reply::json(500, r#"{"detail":"should_not_refresh"}"#),
+        _ => Reply::json(404, r#"{"detail":"not_found"}"#),
+    })
+    .await;
+
+    let store = Arc::new(FakeExternalStore {
+        snapshot: Mutex::new(openpickle_api::SessionSnapshot {
+            refresh_token: "ls_peer_rotated".into(),
+            access_token: Some(peer_jwt),
+        }),
+    });
+    let locker_store = store.clone();
+    let session = LoginSession::new("ls_old_local", |_| Ok(())).with_external_locker(move || {
+        Ok(Box::new(FakeExternalGuard {
+            store: locker_store.clone(),
+        }))
+    });
+    let pickle = client(&server, Credentials::LoginSession(session));
+
+    pickle.sync().await.unwrap();
+
+    let calls = server.take();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].path, "/api/sync");
+}
+
+#[tokio::test]
+async fn external_locker_skips_rejected_jwt_and_rotates_under_lock() {
+    let rejected_jwt = jwt(3600);
+    let fresh_jwt = jwt(7200);
+    let expected_auth = format!("Bearer {fresh_jwt}");
+    let refresh_reply = format!(
+        r#"{{"login_session_token":"ls_rotated_2","login_session_jwt":"{fresh_jwt}","expires_at":"2030-01-01T00:00:00Z"}}"#
+    );
+    let server = MockServer::start(move |request| match request.path.as_str() {
+        "/api/sync" => {
+            if request.header("authorization") == Some(expected_auth.as_str()) {
+                Reply::json(200, SYNC)
+            } else {
+                Reply::json(401, r#"{"detail":"token_expired"}"#)
+            }
+        }
+        "/api/login-sessions/refresh" => Reply::json(200, refresh_reply.as_str()),
+        _ => Reply::json(404, r#"{"detail":"not_found"}"#),
+    })
+    .await;
+
+    let store = Arc::new(FakeExternalStore {
+        snapshot: Mutex::new(openpickle_api::SessionSnapshot {
+            refresh_token: "ls_initial_1".into(),
+            access_token: Some(rejected_jwt.clone()),
+        }),
+    });
+    let locker_store = store.clone();
+    let session = LoginSession::new("ls_initial_1", |_| Ok(()))
+        .with_access_token(rejected_jwt)
+        .with_external_locker(move || {
+            Ok(Box::new(FakeExternalGuard {
+                store: locker_store.clone(),
+            }))
+        });
+    let pickle = client(&server, Credentials::LoginSession(session));
+
+    pickle.sync().await.unwrap();
+
+    let snap = store.snapshot.lock().unwrap().clone();
+    assert_eq!(snap.refresh_token, "ls_rotated_2");
+    assert_eq!(snap.access_token.as_deref(), Some(fresh_jwt.as_str()));
+
+    let calls = server.take();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[0].path, "/api/sync");
+    assert_eq!(calls[1].path, "/api/login-sessions/refresh");
+    assert_eq!(calls[2].path, "/api/sync");
+}

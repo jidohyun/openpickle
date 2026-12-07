@@ -34,6 +34,18 @@ fn read_value_or_file(raw: &str) -> Result<String, Box<dyn std::error::Error>> {
 }
 
 pub fn run_apple(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(windows)]
+    let opened_console = crate::kakao_login::open_console();
+    let result = run_apple_inner(args);
+    #[cfg(windows)]
+    if opened_console {
+        eprintln!("Press Enter to close this window.");
+        io::stdin().read_line(&mut String::new()).ok();
+    }
+    result
+}
+
+fn run_apple_inner(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let store = Store::open()?;
     let _claim = store
         .claim()?
@@ -56,11 +68,23 @@ pub fn run_apple(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         None => None,
     };
 
+    let stytch_cfg = StytchConfig::from_env();
     let info = inspect_apple_identity_token(&token_raw)?;
     if info.seconds_until_expiry <= 0 {
         return Err(
             "Apple identityToken is already expired; capture a fresh token and try again.".into(),
         );
+    }
+    if !info
+        .audiences
+        .iter()
+        .any(|a| a == &stytch_cfg.app_identifier)
+    {
+        return Err(format!(
+            "Apple identityToken audience ({:?}) does not match expected app identifier `{}`.",
+            info.audiences, stytch_cfg.app_identifier
+        )
+        .into());
     }
     if info.has_nonce && nonce.is_none() {
         eprintln!(
@@ -73,7 +97,6 @@ pub fn run_apple(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         device_id: Some(device_id.clone()),
         ..Default::default()
     })?;
-    let stytch_cfg = StytchConfig::from_env();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -104,6 +127,18 @@ pub fn run_apple(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 pub fn run_token(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(windows)]
+    let opened_console = crate::kakao_login::open_console();
+    let result = run_token_inner(args);
+    #[cfg(windows)]
+    if opened_console {
+        eprintln!("Press Enter to close this window.");
+        io::stdin().read_line(&mut String::new()).ok();
+    }
+    result
+}
+
+fn run_token_inner(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let store = Store::open()?;
     let _claim = store
         .claim()?

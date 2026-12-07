@@ -195,6 +195,11 @@ impl LoginView {
             cx.notify();
             return;
         }
+        if let Err(err) = openpickle_api::kakao::KakaoConfig::default().parse_code(&pasted) {
+            self.error = Some(err.to_string().into());
+            cx.notify();
+            return;
+        }
         self.kakao_submitting = true;
         self.error = None;
         cx.emit(LoginEvent::CompleteKakao(pasted));
@@ -282,6 +287,9 @@ impl LoginView {
     }
 
     fn use_another_number(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy && matches!(self.step, Step::Apple | Step::Token) {
+            return;
+        }
         if matches!(self.step, Step::Kakao) {
             cx.emit(LoginEvent::CancelKakao);
         }

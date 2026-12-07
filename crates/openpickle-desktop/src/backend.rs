@@ -342,11 +342,23 @@ async fn sign_in(
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned);
+                let stytch_cfg = StytchConfig::from_env();
                 match inspect_apple_identity_token(&token) {
                     Err(err) => format!("Invalid Apple identityToken: {err}"),
                     Ok(info) if info.seconds_until_expiry <= 0 => {
                         "This Apple identityToken is expired. Capture a fresh one and try again."
                             .to_owned()
+                    }
+                    Ok(info)
+                        if !info
+                            .audiences
+                            .iter()
+                            .any(|a| a == &stytch_cfg.app_identifier) =>
+                    {
+                        format!(
+                            "This Apple identityToken was issued for a different app (expected `{}`).",
+                            stytch_cfg.app_identifier
+                        )
                     }
                     Ok(info) => {
                         let device_id = uuid::Uuid::new_v4().to_string().to_uppercase();
@@ -357,7 +369,6 @@ async fn sign_in(
                         match auth_client {
                             Err(err) => format!("Could not set up connection to Pickle: {err}"),
                             Ok(auth_client) => {
-                                let stytch_cfg = StytchConfig::from_env();
                                 match auth_client
                                     .authenticate_stytch_apple_id_token(
                                         &stytch_cfg,

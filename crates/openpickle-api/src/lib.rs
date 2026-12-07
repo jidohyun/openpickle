@@ -71,7 +71,7 @@ impl ApiError {
         if self.status != 403 || self.detail.is_some() {
             return false;
         }
-        let text = std::str::from_utf8(&self.body).unwrap_or_default();
+        let text = String::from_utf8_lossy(&self.body);
         let lower = text.to_ascii_lowercase();
         lower.contains("<html") || lower.contains("cloudfront") || lower.contains("<!doctype")
     }

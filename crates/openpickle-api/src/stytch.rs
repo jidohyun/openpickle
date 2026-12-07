@@ -497,10 +497,15 @@ impl StytchConfig {
         {
             return Err(StytchError::MissingPasskeyOptions);
         }
+        let validated = crate::passkey::PasskeyChallenge::from_options_json(
+            &options_json,
+            &self.passkey_domain,
+        )
+        .map_err(|_| StytchError::MissingPasskeyOptions)?;
         Ok(PasskeyChallenge {
-            domain: self.passkey_domain.clone(),
-            origin: format!("https://{}", self.passkey_domain),
-            request_options_json: options_json,
+            domain: validated.domain,
+            origin: validated.origin,
+            request_options_json: validated.request_options_json,
         })
     }
 

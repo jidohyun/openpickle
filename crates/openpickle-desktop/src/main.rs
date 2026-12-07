@@ -32,8 +32,7 @@ fn main() {
     // Windows starts a new process for each Kakao callback link. The pending sign-in lives in
     // the instance already running, so a link is useful only there.
     #[cfg(windows)]
-    if let Some(link) = first_arg.and_then(kakao_callback::callback)
-    {
+    if let Some(link) = first_arg.and_then(kakao_callback::callback) {
         match kakao_callback::forward(&link) {
             Ok(()) => return,
             Err(kakao_callback::ForwardError::NoInstance) => {}
