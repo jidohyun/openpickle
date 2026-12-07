@@ -4,21 +4,35 @@ use futures::StreamExt;
 use gpui::{App, AppContext, Application, KeyBinding, Menu, MenuItem, actions};
 use openpickle_desktop::{app::Shell, assets::Assets, backend, kakao_callback, ui};
 
+mod apple_login;
 mod kakao_login;
 
 actions!(openpickle, [Quit]);
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("--kakao-login") {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let first_arg = args.first().map(String::as_str);
+    if first_arg == Some("--kakao-login") {
         std::process::exit(kakao_login::run());
+    }
+    if first_arg == Some("--apple-login") {
+        if let Err(error) = apple_login::run_apple(&args[1..]) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if first_arg == Some("--token-login") {
+        if let Err(error) = apple_login::run_token(&args[1..]) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
     }
     // Windows starts a new process for each Kakao callback link. The pending sign-in lives in
     // the instance already running, so a link is useful only there.
     #[cfg(windows)]
-    if let Some(link) = std::env::args()
-        .nth(1)
-        .and_then(|link| kakao_callback::callback(&link))
-    {
+    if let Some(link) = first_arg.and_then(kakao_callback::callback) {
         match kakao_callback::forward(&link) {
             Ok(()) => return,
             Err(kakao_callback::ForwardError::NoInstance) => {}
